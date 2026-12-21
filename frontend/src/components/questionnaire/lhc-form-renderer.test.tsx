@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { Questionnaire } from "fhir/r4";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CALCULATION_STATE_EVENT } from "@/lib/lhc-calculation-guard";
 import { LhcFormRenderer } from "./lhc-form-renderer";
 
 vi.mock("@/lib/lhc-forms-loader", () => ({
@@ -108,5 +109,55 @@ describe("LhcFormRenderer", () => {
       const formDef = await renderWithPrepopulated();
       expect(formDef.hasSavedData).toBe(true);
     });
+  });
+
+  it("warns and disables Complete when calculations never settle", async () => {
+    vi.useRealTimers();
+    const lfData = {};
+    mockLForms((_formDef, container) => {
+      const form = Object.assign(document.createElement("wc-lhc-form"), {
+        lhcFormData: lfData,
+      });
+      container.appendChild(form);
+      return Promise.resolve();
+    });
+    const onCalculationIssue = vi.fn();
+
+    render(
+      <LhcFormRenderer
+        questionnaire={{
+          ...questionnaire,
+          item: [{ linkId: "a", text: "Value A", type: "integer" }],
+        }}
+        onSave={vi.fn()}
+        onCalculationIssue={onCalculationIssue}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Complete")).toBeInTheDocument(),
+    );
+
+    // A run for some other form on the page is ignored.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CALCULATION_STATE_EVENT, {
+          detail: { lfData: {}, steady: false, unsettledLinkIds: ["a"] },
+        }),
+      );
+    });
+    expect(onCalculationIssue).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(CALCULATION_STATE_EVENT, {
+          detail: { lfData, steady: false, unsettledLinkIds: ["a"] },
+        }),
+      );
+    });
+    expect(onCalculationIssue).toHaveBeenCalledWith({
+      unsettledLinkIds: ["a"],
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent('"Value A"');
+    expect(screen.getByText("Complete").closest("button")).toBeDisabled();
   });
 });

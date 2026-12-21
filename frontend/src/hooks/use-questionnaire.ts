@@ -677,6 +677,60 @@ export function useNextQuestion(payerFhirUrl: string) {
   });
 }
 
+const DTR_LOG_ERRORS_INPUT_PROFILE =
+  "http://hl7.org/fhir/us/davinci-dtr/StructureDefinition/dtr-log-errors-input-parameters";
+
+/**
+ * Mutation for Questionnaire/$log-questionnaire-errors, which reports
+ * problems found in a payer's Questionnaire back to the payer.
+ * https://hl7.org/fhir/us/davinci-dtr/2.2.0/en/OperationDefinition-log-questionnaire-errors.html
+ */
+export function useLogQuestionnaireErrors(payerFhirUrl: string) {
+  return useMutation({
+    mutationFn: async ({
+      questionnaire,
+      outcome,
+    }: {
+      /** Canonical of the Questionnaire, version-specific when known. */
+      questionnaire: string;
+      outcome: OperationOutcome;
+    }): Promise<void> => {
+      const parametersRequest = {
+        resourceType: "Parameters",
+        meta: { profile: [DTR_LOG_ERRORS_INPUT_PROFILE] },
+        parameter: [
+          { name: "questionnaire", valueCanonical: questionnaire },
+          { name: "operationOutcome", resource: outcome },
+        ],
+      };
+
+      const response = await loggedFetch(
+        fhirProxyUrl(
+          `${payerFhirUrl}/Questionnaire/$log-questionnaire-errors`,
+          {
+            payer: true,
+            op: "dtr",
+          },
+        ),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/fhir+json" },
+          body: JSON.stringify(parametersRequest),
+        },
+        { payerUrl: payerFhirUrl, operationName: "$log-questionnaire-errors" },
+      );
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => null);
+        throw new Error(
+          extractFhirError(errorBody) ??
+            `Failed to log questionnaire errors: ${response.status}`,
+        );
+      }
+    },
+  });
+}
+
 /** Unwrap a QR from a $next-question Parameters response. */
 function extractQrFromNextQuestionResponse(
   data: unknown,

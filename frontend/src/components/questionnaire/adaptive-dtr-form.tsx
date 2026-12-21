@@ -8,6 +8,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { JsonViewerDialog } from "@/components/json-viewer-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useCalculationIssueReporter } from "@/hooks/use-calculation-issue-reporter";
 import { useNextQuestion } from "@/hooks/use-questionnaire";
 import {
   alignChoiceAnswers,
@@ -122,6 +123,13 @@ export function AdaptiveDtrForm({
 }: AdaptiveDtrFormProps) {
   const formRef = useRef<LhcFormRendererHandle>(null);
   const nextQuestion = useNextQuestion(payerFhirUrl);
+  // Calculations that never settle make the Questionnaire erroneous: the
+  // payer is told and the user can neither continue nor complete it.
+  const {
+    issue: calculationIssue,
+    logStatus,
+    onCalculationIssue,
+  } = useCalculationIssueReporter(payerFhirUrl, questionnaire);
 
   // When resuming a saved adaptive QR, use the contained Questionnaire
   // (which has all accumulated items) instead of the original minimal one
@@ -328,6 +336,7 @@ export function AdaptiveDtrForm({
           // which preserves user overrides of calculated values. Payer and
           // populate responses are recalculated.
           recalculateOnLoad={round > 0 || !resumedQ}
+          onCalculationIssue={onCalculationIssue}
         />
       </div>
 
@@ -353,6 +362,16 @@ export function AdaptiveDtrForm({
             </div>
 
             {error && <p className="text-sm text-destructive">{error}</p>}
+            {calculationIssue && logStatus === "sent" && (
+              <p className="text-sm text-muted-foreground">
+                The error was reported to the payer.
+              </p>
+            )}
+            {calculationIssue && logStatus === "failed" && (
+              <p className="text-sm text-destructive">
+                The error could not be reported to the payer.
+              </p>
+            )}
           </>
         )}
 
@@ -383,7 +402,10 @@ export function AdaptiveDtrForm({
               )}
 
               {!isCompleted ? (
-                <Button onClick={handleContinue} disabled={isAdvancing}>
+                <Button
+                  onClick={handleContinue}
+                  disabled={isAdvancing || calculationIssue !== null}
+                >
                   {isAdvancing ? (
                     <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
                   ) : (
@@ -392,7 +414,10 @@ export function AdaptiveDtrForm({
                   {isAdvancing ? "Loading..." : "Continue"}
                 </Button>
               ) : (
-                <Button onClick={handleSaveCompleted} disabled={isSaving}>
+                <Button
+                  onClick={handleSaveCompleted}
+                  disabled={isSaving || calculationIssue !== null}
+                >
                   <CheckCircle className="h-4 w-4 mr-1.5" />
                   {isSaving ? "Saving..." : "Complete"}
                 </Button>

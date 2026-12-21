@@ -23,6 +23,7 @@ import { LhcFormRenderer } from "@/components/questionnaire/lhc-form-renderer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
+import { useCalculationIssueReporter } from "@/hooks/use-calculation-issue-reporter";
 import {
   invalidateOrderQueries,
   usePatientQuestionnaireResponses,
@@ -365,6 +366,13 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
   const patientRef = context.patientId
     ? `Patient/${context.patientId}`
     : undefined;
+  // Reports non-adaptive forms whose calculations never settle. The adaptive
+  // form has its own reporter, which also blocks Continue.
+  const { onCalculationIssue } = useCalculationIssueReporter(
+    payerFhirUrl,
+    activePackage?.questionnaire ?? undefined,
+  );
+
   const contexts = useMemo(
     () =>
       buildLaunchContexts(
@@ -946,6 +954,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
               allowInProgressSave={
                 !isTerminalQrStatus(activeExistingQr?.status)
               }
+              onCalculationIssue={onCalculationIssue}
             />
           )}
         </div>

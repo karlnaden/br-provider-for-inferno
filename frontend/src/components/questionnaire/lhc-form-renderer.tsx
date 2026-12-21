@@ -1,4 +1,8 @@
-import type { Questionnaire, QuestionnaireResponse } from "fhir/r4";
+import type {
+  Questionnaire,
+  QuestionnaireItem,
+  QuestionnaireResponse,
+} from "fhir/r4";
 import { AlertCircle, Code, Loader2 } from "lucide-react";
 import {
   useCallback,
@@ -14,6 +18,11 @@ import {
   type AnswerSnapshot,
   applyOriginTracking,
 } from "@/lib/information-origin";
+import {
+  CALCULATION_STATE_EVENT,
+  type CalculationIssue,
+  type CalculationStateDetail,
+} from "@/lib/lhc-calculation-guard";
 import { loadLhcForms } from "@/lib/lhc-forms-loader";
 
 export interface LhcFormRendererHandle {
@@ -50,6 +59,12 @@ interface LhcFormRendererProps {
    * counts as different, so such items never calculate.
    */
   recalculateOnLoad?: boolean;
+  /**
+   * Called when the form's calculations stop without reaching a steady
+   * state, and with null when a later run settles. The form also shows a
+   * warning and disables Complete while an issue is present.
+   */
+  onCalculationIssue?: (issue: CalculationIssue | null) => void;
   ref?: React.Ref<LhcFormRendererHandle>;
 }
 
@@ -68,6 +83,7 @@ export function LhcFormRenderer({
   readOnly = false,
   allowInProgressSave = true,
   recalculateOnLoad = false,
+  onCalculationIssue,
   ref,
 }: LhcFormRendererProps) {
   const shellRef = useRef<HTMLDivElement>(null);
@@ -81,6 +97,30 @@ export function LhcFormRenderer({
   const [shouldPinActions, setShouldPinActions] = useState(false);
   const [viewingResponse, setViewingResponse] =
     useState<QuestionnaireResponse | null>(null);
+  const [calculationIssue, setCalculationIssue] =
+    useState<CalculationIssue | null>(null);
+  const onCalculationIssueRef = useRef(onCalculationIssue);
+  onCalculationIssueRef.current = onCalculationIssue;
+
+  // The calculation guard reports on every run of every form on the page;
+  // only runs of the form in this container apply.
+  useEffect(() => {
+    const handleState = (event: Event) => {
+      const detail = (event as CustomEvent<CalculationStateDetail>).detail;
+      const form = containerRef.current?.querySelector("wc-lhc-form") as
+        | (Element & { lhcFormData?: unknown })
+        | null;
+      if (!form || form.lhcFormData !== detail.lfData) return;
+      const issue = detail.steady
+        ? null
+        : { unsettledLinkIds: detail.unsettledLinkIds };
+      setCalculationIssue(issue);
+      onCalculationIssueRef.current?.(issue);
+    };
+    window.addEventListener(CALCULATION_STATE_EVENT, handleState);
+    return () =>
+      window.removeEventListener(CALCULATION_STATE_EVENT, handleState);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,6 +137,7 @@ export function LhcFormRenderer({
         // a prior init failing shouldn't block this one
       }
       if (cancelled) return;
+      setCalculationIssue(null);
 
       try {
         await loadLhcForms();
@@ -298,6 +339,23 @@ export function LhcFormRenderer({
             {questionnaire.description}
           </p>
         )}
+        {calculationIssue && (
+          <div
+            role="alert"
+            className="mt-3 flex gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <div>
+              <p className="font-medium">
+                This questionnaire has an error and can't be completed.
+              </p>
+              <p className="text-muted-foreground">
+                {describeUnsettled(questionnaire, calculationIssue)} Automatic
+                calculation has stopped.
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       <div
@@ -379,7 +437,7 @@ export function LhcFormRenderer({
                 )}
                 <Button
                   onClick={() => handleSave("completed")}
-                  disabled={isSaving}
+                  disabled={isSaving || calculationIssue !== null}
                 >
                   {isSaving ? "Saving..." : "Complete"}
                 </Button>
@@ -399,4 +457,26 @@ export function LhcFormRenderer({
       )}
     </div>
   );
+}
+
+/** Names the unsettled items by their text where the Questionnaire has it. */
+function describeUnsettled(
+  questionnaire: Questionnaire,
+  issue: CalculationIssue,
+): string {
+  if (issue.unsettledLinkIds.length === 0) {
+    return "Its calculated values never reach a steady state.";
+  }
+  const texts = new Map<string, string>();
+  const walk = (items?: QuestionnaireItem[]) => {
+    for (const item of items ?? []) {
+      texts.set(item.linkId, item.text ?? item.linkId);
+      walk(item.item);
+    }
+  };
+  walk(questionnaire.item);
+  const names = issue.unsettledLinkIds.map(
+    (linkId) => `"${texts.get(linkId) ?? linkId}"`,
+  );
+  return `The calculated values of ${names.join(", ")} depend on each other and never reach a steady state.`;
 }

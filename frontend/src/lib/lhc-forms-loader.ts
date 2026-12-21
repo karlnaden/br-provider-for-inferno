@@ -1,3 +1,5 @@
+import { installCalculationGuard } from "./lhc-calculation-guard";
+
 /**
  * Lazy loader for LHC-Forms scripts and CSS.
  * Scripts are only loaded when the DTR form route is visited.
@@ -21,6 +23,7 @@ export function loadLhcForms(): Promise<void> {
     await loadScript("/lforms/polyfills.js");
     await loadScript("/lforms/main.js");
     await loadScript("/lforms/lformsFHIR.min.js");
+    installCalculationGuard(window.LForms);
     await waitForFormElement();
   })().catch((err) => {
     // Drop the cached promise so a transient failure does not permanently
