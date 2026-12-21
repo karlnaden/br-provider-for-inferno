@@ -7,6 +7,7 @@ import type {
   FhirResource,
   Questionnaire,
   QuestionnaireResponse,
+  ValueSet,
 } from "fhir/r4";
 import {
   AlertCircle,
@@ -47,8 +48,10 @@ import { parseCoverageInfoFromResource } from "@/lib/coverage-extensions";
 import { propagateCoverageInfo } from "@/lib/coverage-propagation";
 import { broadcastDtrCompletion } from "@/lib/dtr-completion";
 import {
+  adaptiveContainedQuestionnaire,
   alignChoiceAnswers,
   coerceDateAnswers,
+  inlineValueSets,
   withPackageResources,
 } from "@/lib/dtr-ingestion";
 import {
@@ -373,25 +376,6 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
     activePackage?.questionnaire ?? undefined,
   );
 
-  const contexts = useMemo(
-    () =>
-      buildLaunchContexts(
-        activePackage?.questionnaire ?? null,
-        patientRef,
-        orderRef,
-        encounterRef,
-      ),
-    [activePackage?.questionnaire, patientRef, orderRef, encounterRef],
-  );
-
-  const { data: populateResult } = useProviderPopulate({
-    questionnaire: activePackage?.questionnaire ?? undefined,
-    packageBundle: activePackage?.bundle ?? undefined,
-    subject: context.patientId ? `Patient/${context.patientId}` : undefined,
-    contexts,
-    providerFhirUrl,
-  });
-
   // Adaptive rounds populate each Questionnaire revision $next-question
   // returns, with the same subject and package as the launch-time populate.
   // Launch contexts are rebuilt from the revision, which may declare more.
@@ -458,6 +442,84 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
     return null;
   }, [existingQr, activeCanonical, qrByCanonical, qrIndex, orderRef]);
 
+  const isAdaptive = activePackage?.questionnaire
+    ? isAdaptiveQuestionnaire(activePackage.questionnaire)
+    : false;
+  // An adaptive form's items live in the contained Questionnaire of the QR
+  // being resumed, or of the payer's package draft, which MAY carry initial
+  // questions to answer before the first $next-question (DTR spec-25/26).
+  // Populate that one, not the package's item-less search instance, so the
+  // initial questions' initialExpression/CQL run. A terminal QR renders
+  // verbatim, so it seeds nothing.
+  const adaptiveSeed = useMemo(() => {
+    if (!isAdaptive) return null;
+    if (activeExistingQr) {
+      return isTerminalQrStatus(activeExistingQr.status)
+        ? null
+        : adaptiveContainedQuestionnaire(activeExistingQr);
+    }
+    return adaptiveContainedQuestionnaire(activePackage?.questionnaireResponse);
+  }, [isAdaptive, activeExistingQr, activePackage?.questionnaireResponse]);
+
+  const populateQuestionnaire =
+    adaptiveSeed?.questionnaire ?? activePackage?.questionnaire ?? undefined;
+  // The draft's contained Libraries and ValueSets join the package so the
+  // seed's CQL resolves, as populateAdaptive does for later rounds.
+  const populateBundle = useMemo(
+    () =>
+      activeBundle && adaptiveSeed
+        ? withPackageResources(activeBundle, adaptiveSeed.resources)
+        : (activeBundle ?? undefined),
+    [activeBundle, adaptiveSeed],
+  );
+  // The seed may declare launch contexts the search instance does not.
+  const contexts = useMemo(
+    () => ({
+      ...buildLaunchContexts(
+        activePackage?.questionnaire ?? null,
+        patientRef,
+        orderRef,
+        encounterRef,
+      ),
+      ...(adaptiveSeed
+        ? buildLaunchContexts(
+            adaptiveSeed.questionnaire,
+            patientRef,
+            orderRef,
+            encounterRef,
+          )
+        : {}),
+    }),
+    [
+      activePackage?.questionnaire,
+      adaptiveSeed,
+      patientRef,
+      orderRef,
+      encounterRef,
+    ],
+  );
+
+  const { data: populateResult } = useProviderPopulate({
+    questionnaire: populateQuestionnaire,
+    packageBundle: populateBundle,
+    subject: patientRef,
+    contexts,
+    providerFhirUrl,
+  });
+
+  // The Questionnaire the form renders, which populate answers are aligned
+  // to: the adaptive seed with its ValueSets inlined, else the package's.
+  const formQuestionnaire = useMemo(() => {
+    if (!adaptiveSeed) return activePackage?.questionnaire ?? null;
+    const shared = (activeBundle?.entry ?? [])
+      .map((e) => e.resource)
+      .filter((r): r is ValueSet => r?.resourceType === "ValueSet");
+    return inlineValueSets(adaptiveSeed.questionnaire, shared, [
+      ...(adaptiveSeed.questionnaire.contained ?? []),
+      ...adaptiveSeed.resources,
+    ]);
+  }, [adaptiveSeed, activeBundle, activePackage?.questionnaire]);
+
   // Merge populate result over the existing in-progress QR (resume) or the
   // payer-shipped draft per DTR resumption rules. The base is the existing
   // QR when present so the user's manual/override edits are preserved; fresh
@@ -471,10 +533,10 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
     // questionnaire's answer options so LForms accepts them and the origin
     // index serializes the same values the form will export.
     const align = (qr: QuestionnaireResponse): QuestionnaireResponse =>
-      activePackage?.questionnaire
+      formQuestionnaire
         ? coerceDateAnswers(
-            alignChoiceAnswers(qr, activePackage.questionnaire),
-            activePackage.questionnaire,
+            alignChoiceAnswers(qr, formQuestionnaire),
+            formQuestionnaire,
           )
         : qr;
     // Terminal QRs (completed/amended) render verbatim. The submitted answers
@@ -508,7 +570,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
   }, [
     activeExistingQr,
     activePackage?.questionnaireResponse,
-    activePackage?.questionnaire,
+    formQuestionnaire,
     populateResult,
   ]);
 
@@ -933,6 +995,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
             <AdaptiveDtrForm
               questionnaire={activePackage.questionnaire}
               prepopulated={initialQr ?? undefined}
+              resumed={Boolean(activeExistingQr)}
               originIndex={originIndex}
               onSave={handleSave}
               isSaving={saveResponse.isPending}

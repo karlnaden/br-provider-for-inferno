@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { useCalculationIssueReporter } from "@/hooks/use-calculation-issue-reporter";
 import { useNextQuestion } from "@/hooks/use-questionnaire";
 import {
+  adaptiveContainedQuestionnaire,
   alignChoiceAnswers,
   coerceDateAnswers,
   inlineValueSets,
@@ -63,6 +64,14 @@ function mergeById(
 interface AdaptiveDtrFormProps {
   questionnaire: Questionnaire;
   prepopulated?: QuestionnaireResponse;
+  /**
+   * True when `prepopulated` is a draft the provider saved and is resuming,
+   * so LHC-Forms keeps stored values over calculated ones (user overrides).
+   * False for the payer's package draft or a fresh populate result, whose
+   * calculations run on load even when the QR carries initial questions in a
+   * contained Questionnaire.
+   */
+  resumed?: boolean;
   originIndex?: Map<string, AnswerSnapshot[]>;
   onSave: (
     response: QuestionnaireResponse,
@@ -113,6 +122,7 @@ function resolveForRender(
 export function AdaptiveDtrForm({
   questionnaire,
   prepopulated,
+  resumed = false,
   originIndex,
   onSave,
   isSaving = false,
@@ -131,14 +141,14 @@ export function AdaptiveDtrForm({
     onCalculationIssue,
   } = useCalculationIssueReporter(payerFhirUrl, questionnaire);
 
-  // When resuming a saved adaptive QR, use the contained Questionnaire
-  // (which has all accumulated items) instead of the original minimal one
-  const resumedQ = prepopulated?.contained?.find(
-    (r) => r.resourceType === "Questionnaire",
-  ) as Questionnaire | undefined;
+  // Start from the QR's contained Questionnaire when it has one: a saved
+  // draft's holds all accumulated items, and the payer's package draft's
+  // holds any initial questions. The package Questionnaire is only the
+  // adaptive search instance.
+  const seedQ = adaptiveContainedQuestionnaire(prepopulated)?.questionnaire;
 
   const [currentQuestionnaire, setCurrentQuestionnaire] =
-    useState<Questionnaire>(resumedQ ?? questionnaire);
+    useState<Questionnaire>(seedQ ?? questionnaire);
   const [currentQr, setCurrentQr] = useState<QuestionnaireResponse | undefined>(
     prepopulated,
   );
@@ -335,7 +345,7 @@ export function AdaptiveDtrForm({
           // Only a resumed saved draft keeps LHC-Forms' saved-data handling,
           // which preserves user overrides of calculated values. Payer and
           // populate responses are recalculated.
-          recalculateOnLoad={round > 0 || !resumedQ}
+          recalculateOnLoad={round > 0 || !resumed}
           onCalculationIssue={onCalculationIssue}
         />
       </div>

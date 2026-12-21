@@ -7,6 +7,7 @@ import type {
 } from "fhir/r4";
 import { describe, expect, it } from "vitest";
 import {
+  adaptiveContainedQuestionnaire,
   alignChoiceAnswers,
   coerceDateAnswers,
   extractPackageBundles,
@@ -479,5 +480,74 @@ describe("withPackageResources", () => {
     expect(
       out.entry?.map((e) => (e.resource as { version?: string }).version),
     ).toEqual(["2", "2"]);
+  });
+});
+
+describe("adaptiveContainedQuestionnaire", () => {
+  const initialQuestion: Questionnaire = {
+    resourceType: "Questionnaire",
+    id: "adaptive-1",
+    status: "active",
+    derivedFrom: ["http://payer.example/Questionnaire/adaptive"],
+    item: [
+      {
+        linkId: "age",
+        type: "integer",
+        extension: [
+          {
+            url: "http://hl7.org/fhir/uv/sdc/StructureDefinition/sdc-questionnaire-initialExpression",
+            valueExpression: {
+              language: "text/cql-identifier",
+              expression: "AgeInYears",
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  it("returns the referenced Questionnaire with its initial questions and support resources", () => {
+    const draft: QuestionnaireResponse = {
+      resourceType: "QuestionnaireResponse",
+      status: "in-progress",
+      questionnaire: "#adaptive-1",
+      contained: [
+        { resourceType: "Questionnaire", id: "other", status: "active" },
+        initialQuestion,
+        {
+          resourceType: "Library",
+          id: "lib",
+          status: "active",
+          type: { coding: [{ code: "logic-library" }] },
+        },
+        { resourceType: "OperationOutcome", issue: [] },
+      ],
+    };
+
+    const seed = adaptiveContainedQuestionnaire(draft);
+
+    expect(seed?.questionnaire.id).toBe("adaptive-1");
+    expect(seed?.questionnaire.item?.[0].linkId).toBe("age");
+    expect(seed?.resources.map((r) => r.resourceType)).toEqual(["Library"]);
+  });
+
+  it("falls back to the first contained Questionnaire", () => {
+    const seed = adaptiveContainedQuestionnaire({
+      resourceType: "QuestionnaireResponse",
+      status: "in-progress",
+      questionnaire: "http://payer.example/Questionnaire/adaptive",
+      contained: [initialQuestion],
+    });
+    expect(seed?.questionnaire.id).toBe("adaptive-1");
+  });
+
+  it("returns null without a contained Questionnaire", () => {
+    expect(adaptiveContainedQuestionnaire(undefined)).toBeNull();
+    expect(
+      adaptiveContainedQuestionnaire({
+        resourceType: "QuestionnaireResponse",
+        status: "in-progress",
+      }),
+    ).toBeNull();
   });
 });

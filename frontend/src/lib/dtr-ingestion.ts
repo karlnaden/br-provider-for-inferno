@@ -260,3 +260,35 @@ export function withPackageResources(
   }
   return { ...bundle, entry: entries };
 }
+
+/**
+ * The Questionnaire an adaptive QuestionnaireResponse answers, with the other
+ * resources it contains (Libraries, ValueSets). Per DTR, an adaptive QR
+ * references a contained Questionnaire (`questionnaire: "#id"`). In the
+ * payer's package draft, that Questionnaire holds any initial questions the
+ * payer chose to ask before the first $next-question. The package's own
+ * Questionnaire is only the AdaptiveQuestionnaire-Search instance. Falls
+ * back to the first contained Questionnaire. Returns null when there is none.
+ */
+export function adaptiveContainedQuestionnaire(
+  qr: QuestionnaireResponse | null | undefined,
+): { questionnaire: Questionnaire; resources: FhirResource[] } | null {
+  const contained = qr?.contained ?? [];
+  const ref = qr?.questionnaire?.startsWith("#")
+    ? qr.questionnaire.slice(1)
+    : undefined;
+  const questionnaires = contained.filter(
+    (r): r is Questionnaire => r.resourceType === "Questionnaire",
+  );
+  const questionnaire =
+    (ref && questionnaires.find((q) => q.id === ref)) || questionnaires[0];
+  if (!questionnaire) return null;
+  return {
+    questionnaire,
+    resources: contained.filter(
+      (r) =>
+        r.resourceType !== "Questionnaire" &&
+        r.resourceType !== "OperationOutcome",
+    ),
+  };
+}

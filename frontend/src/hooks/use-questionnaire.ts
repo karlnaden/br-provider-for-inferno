@@ -10,6 +10,7 @@ import type {
   OperationOutcome,
   ParametersParameter,
   Questionnaire,
+  QuestionnaireItem,
   QuestionnaireResponse,
 } from "fhir/r4";
 import { fhirProxyUrl, fhirSend } from "@/lib/api";
@@ -506,10 +507,22 @@ export interface ProviderPopulateParams {
  *
  * Returns both the populated QR and any issues OperationOutcome.
  */
+function linkIds(items: QuestionnaireItem[] | undefined): string[] {
+  return (items ?? []).flatMap((i) => [i.linkId, ...linkIds(i.item)]);
+}
+
 export function useProviderPopulate(params: ProviderPopulateParams) {
   const url = params.populateUrl ?? "/api/dtr/populate";
+  // An adaptive form populates a contained Questionnaire that often has no
+  // url, so its id and items keep it apart from the package's search
+  // instance and from other revisions.
   const questionnaireKey = params.questionnaire
-    ? `${params.questionnaire.url ?? ""}|${params.questionnaire.version ?? ""}`
+    ? [
+        params.questionnaire.url ?? "",
+        params.questionnaire.version ?? "",
+        params.questionnaire.id ?? "",
+        linkIds(params.questionnaire.item).join(","),
+      ].join("|")
     : undefined;
   const packageBundleKey = params.packageBundle?.id ?? null;
   return useQuery({
