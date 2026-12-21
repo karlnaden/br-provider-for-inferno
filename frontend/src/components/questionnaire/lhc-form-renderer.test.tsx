@@ -66,4 +66,47 @@ describe("LhcFormRenderer", () => {
     expect(screen.getByText(/did not finish loading/i)).toBeInTheDocument();
     expect(screen.queryByText("Loading form...")).not.toBeInTheDocument();
   });
+
+  describe("recalculateOnLoad", () => {
+    const prepopulated = {
+      resourceType: "QuestionnaireResponse" as const,
+      status: "in-progress" as const,
+    };
+
+    async function renderWithPrepopulated(recalculateOnLoad?: boolean) {
+      vi.useRealTimers();
+      const merged: { hasSavedData?: boolean } = { hasSavedData: true };
+      mockLForms((_formDef, container) => {
+        container.appendChild(document.createElement("wc-lhc-form"));
+        return Promise.resolve();
+      });
+      vi.mocked(window.LForms.Util.mergeFHIRDataIntoLForms).mockReturnValue(
+        merged,
+      );
+      render(
+        <LhcFormRenderer
+          questionnaire={questionnaire}
+          prepopulated={prepopulated}
+          recalculateOnLoad={recalculateOnLoad}
+          onSave={vi.fn()}
+        />,
+      );
+      await waitFor(() =>
+        expect(window.LForms.Util.addFormToPage).toHaveBeenCalled(),
+      );
+      return vi.mocked(window.LForms.Util.addFormToPage).mock.calls[0][0] as {
+        hasSavedData?: boolean;
+      };
+    }
+
+    it("clears the saved-data flag on merged data when set", async () => {
+      const formDef = await renderWithPrepopulated(true);
+      expect(formDef.hasSavedData).toBe(false);
+    });
+
+    it("keeps the saved-data flag by default", async () => {
+      const formDef = await renderWithPrepopulated();
+      expect(formDef.hasSavedData).toBe(true);
+    });
+  });
 });

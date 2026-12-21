@@ -324,6 +324,10 @@ export function AdaptiveDtrForm({
           onSave={noop}
           hideFooter
           readOnly={readOnly}
+          // Only a resumed saved draft keeps LHC-Forms' saved-data handling,
+          // which preserves user overrides of calculated values. Payer and
+          // populate responses are recalculated.
+          recalculateOnLoad={round > 0 || !resumedQ}
         />
       </div>
 

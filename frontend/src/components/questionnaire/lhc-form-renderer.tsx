@@ -41,6 +41,15 @@ interface LhcFormRendererProps {
    * regressing to in-progress is not a valid FHIR transition.
    */
   allowInProgressSave?: boolean;
+  /**
+   * When true, `prepopulated` is treated as input to the form rather than a
+   * saved draft, so calculatedExpression values are recomputed on load.
+   * LHC-Forms otherwise flags merged data as saved (`hasSavedData`) and, on
+   * its first calculation pass, keeps any stored value that differs from the
+   * calculated one, treating it as a user override. An empty stored answer
+   * counts as different, so such items never calculate.
+   */
+  recalculateOnLoad?: boolean;
   ref?: React.Ref<LhcFormRendererHandle>;
 }
 
@@ -58,6 +67,7 @@ export function LhcFormRenderer({
   hideFooter = false,
   readOnly = false,
   allowInProgressSave = true,
+  recalculateOnLoad = false,
   ref,
 }: LhcFormRendererProps) {
   const shellRef = useRef<HTMLDivElement>(null);
@@ -106,6 +116,9 @@ export function LhcFormRenderer({
             formDef,
             "R4",
           );
+          if (recalculateOnLoad) {
+            (formDef as { hasSavedData?: boolean }).hasSavedData = false;
+          }
         }
 
         if (cancelled || !containerRef.current) return;
@@ -168,7 +181,7 @@ export function LhcFormRenderer({
         }
       }
     };
-  }, [questionnaire, prepopulated]);
+  }, [questionnaire, prepopulated, recalculateOnLoad]);
 
   const practitionerRef = usePractitionerRef();
 

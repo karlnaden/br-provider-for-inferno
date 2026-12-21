@@ -32,6 +32,9 @@ services:
     environment:
       ASPNETCORE_URLS: "https://+:5001;http://+:5000"
       ASPNETCORE_ENVIRONMENT: Development
+      # The provider's dev callbacks are http://localhost; newer images require https
+      # redirect URIs at UDAP DCR unless loopback http is explicitly allowed.
+      ServerSettings__AllowLoopbackHttpRedirectUris: "true"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
