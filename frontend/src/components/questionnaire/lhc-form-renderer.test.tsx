@@ -55,6 +55,63 @@ describe("LhcFormRenderer", () => {
     expect(screen.getByText("Complete")).toBeInTheDocument();
   });
 
+  describe("long forms", () => {
+    const sizes = ["clientHeight", "scrollHeight", "offsetHeight"] as const;
+    const originals = new Map<string, PropertyDescriptor | undefined>();
+
+    beforeEach(() => {
+      // jsdom has no layout: make the form far taller than its shell.
+      const heights = {
+        clientHeight: 500,
+        scrollHeight: 2000,
+        offsetHeight: 40,
+      };
+      for (const prop of sizes) {
+        originals.set(
+          prop,
+          Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop),
+        );
+        Object.defineProperty(HTMLElement.prototype, prop, {
+          configurable: true,
+          get: () => heights[prop],
+        });
+      }
+    });
+
+    afterEach(() => {
+      for (const prop of sizes) {
+        const original = originals.get(prop);
+        if (original)
+          Object.defineProperty(HTMLElement.prototype, prop, original);
+      }
+    });
+
+    it.each([
+      ["with its own footer", false],
+      ["when the parent supplies the actions (hideFooter)", true],
+    ])("scroll within the shell %s", async (_label, hideFooter) => {
+      vi.useRealTimers();
+      mockLForms((_formDef, container) => {
+        container.appendChild(document.createElement("wc-lhc-form"));
+        return Promise.resolve();
+      });
+
+      render(
+        <LhcFormRenderer
+          questionnaire={questionnaire}
+          onSave={vi.fn()}
+          hideFooter={hideFooter}
+        />,
+      );
+
+      await waitFor(() =>
+        expect(
+          document.querySelector(".lhc-form-container")?.parentElement,
+        ).toHaveClass("overflow-y-auto"),
+      );
+    });
+  });
+
   it("shows an error instead of spinning forever when the form never becomes ready", async () => {
     mockLForms(() => new Promise(() => {}));
 

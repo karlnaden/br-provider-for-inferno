@@ -272,19 +272,17 @@ export function LhcFormRenderer({
 
     let frameId: number | null = null;
 
+    // With hideFooter there is no footer here: the parent (AdaptiveDtrForm)
+    // renders its own actions below, so the form must still scroll within
+    // the shell rather than overflow onto them.
     const recalc = () => {
-      if (
-        !shellRef.current ||
-        !headerRef.current ||
-        !containerRef.current ||
-        !footerRef.current
-      ) {
+      if (!shellRef.current || !headerRef.current || !containerRef.current) {
         return;
       }
 
       const shellHeight = shellRef.current.clientHeight;
       const headerHeight = headerRef.current.offsetHeight;
-      const footerHeight = footerRef.current.offsetHeight;
+      const footerHeight = footerRef.current?.offsetHeight ?? 0;
       const formHeight = containerRef.current.scrollHeight;
 
       setShouldPinActions(
@@ -311,11 +309,11 @@ export function LhcFormRenderer({
     const containerEl = containerRef.current;
     const footerEl = footerRef.current;
 
-    if (observer && shellEl && headerEl && containerEl && footerEl) {
+    if (observer && shellEl && headerEl && containerEl) {
       observer.observe(shellEl);
       observer.observe(headerEl);
       observer.observe(containerEl);
-      observer.observe(footerEl);
+      if (footerEl) observer.observe(footerEl);
     }
     window.addEventListener("resize", scheduleRecalc);
 
