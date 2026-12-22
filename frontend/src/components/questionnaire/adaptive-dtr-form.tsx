@@ -1,7 +1,9 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   FhirResource,
   Questionnaire,
   QuestionnaireResponse,
+  ValueSet,
 } from "fhir/r4";
 import { ArrowRight, CheckCircle, Code, Loader2, Save } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -10,6 +12,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCalculationIssueReporter } from "@/hooks/use-calculation-issue-reporter";
 import { useNextQuestion } from "@/hooks/use-questionnaire";
+import {
+  fetchValueSetExpansions,
+  useValueSetExpansions,
+} from "@/hooks/use-valueset-expansions";
 import {
   adaptiveContainedQuestionnaire,
   alignChoiceAnswers,
@@ -79,6 +85,13 @@ interface AdaptiveDtrFormProps {
   ) => void;
   isSaving?: boolean;
   payerFhirUrl: string;
+  /**
+   * ValueSets from the $questionnaire-package bundle. DTR has the client keep
+   * them for questions that later $next-question rounds return (spec-35).
+   * answerValueSets they cannot answer with an expansion are expanded by the
+   * payer's ValueSet/$expand.
+   */
+  packageValueSets?: ValueSet[];
   /** When true, renders the form non-editable and hides the action buttons. */
   readOnly?: boolean;
   /**
@@ -102,16 +115,24 @@ interface AdaptiveDtrFormProps {
   ) => Promise<QuestionnaireResponse | null>;
 }
 
-/** Answer options inlined so populated choice answers align with them. */
+const NO_VALUE_SETS: ValueSet[] = [];
+
+/**
+ * Answer options inlined so populated choice answers align with them:
+ * from the package's ValueSets, those contained alongside the revision, and
+ * expansions fetched from the payer.
+ */
 function resolveForRender(
   questionnaire: Questionnaire,
   siblings: FhirResource[],
+  packageValueSets: ValueSet[],
+  expansions: ValueSet[],
 ): Questionnaire {
-  return inlineValueSets(
-    questionnaire,
-    [],
-    [...(questionnaire.contained ?? []), ...siblings],
-  );
+  return inlineValueSets(questionnaire, packageValueSets, [
+    ...(questionnaire.contained ?? []),
+    ...siblings,
+    ...expansions,
+  ]);
 }
 
 /**
@@ -130,12 +151,14 @@ export function AdaptiveDtrForm({
   onSave,
   isSaving = false,
   payerFhirUrl,
+  packageValueSets = NO_VALUE_SETS,
   readOnly = false,
   allowInProgressSave = true,
   populate,
 }: AdaptiveDtrFormProps) {
   const formRef = useRef<LhcFormRendererHandle>(null);
   const nextQuestion = useNextQuestion(payerFhirUrl);
+  const queryClient = useQueryClient();
   // Calculations that never settle make the Questionnaire erroneous: the
   // payer is told and the user can neither continue nor complete it.
   const {
@@ -224,10 +247,21 @@ export function AdaptiveDtrForm({
       // payer supplied.
       let nextQr = restoreOrigins(result, extracted, "auto-server");
 
+      setIsPopulating(true);
+      // Expand the revision's answerValueSets before rendering it, so the
+      // form opens with its options and populated answers align to them.
+      // The render below reads the same cached expansions.
+      const nextExpansions = await fetchValueSetExpansions(
+        queryClient,
+        payerFhirUrl,
+        nextQ,
+        packageValueSets,
+        nextSiblings,
+      );
+
       // Populate the revision so new items with initialExpression or CQL
       // get answers. Only unanswered items are filled.
       if (populate) {
-        setIsPopulating(true);
         try {
           const populated = await populate(
             nextQ,
@@ -235,7 +269,12 @@ export function AdaptiveDtrForm({
             nextQr,
           );
           if (populated) {
-            const forRender = resolveForRender(nextQ, nextSiblings);
+            const forRender = resolveForRender(
+              nextQ,
+              nextSiblings,
+              packageValueSets,
+              nextExpansions,
+            );
             nextQr = fillUnansweredFromPopulate(
               nextQr,
               coerceDateAnswers(
@@ -246,10 +285,9 @@ export function AdaptiveDtrForm({
           }
         } catch (populateErr) {
           console.warn("[adaptive] populate failed:", populateErr);
-        } finally {
-          setIsPopulating(false);
         }
       }
+      setIsPopulating(false);
 
       if (updatedQ) {
         setCurrentQuestionnaire(updatedQ);
@@ -273,6 +311,9 @@ export function AdaptiveDtrForm({
     questionnaire.url,
     siblings,
     populate,
+    queryClient,
+    payerFhirUrl,
+    packageValueSets,
   ]);
 
   // Re-inject the contained Questionnaire into the QR before saving so that
@@ -304,11 +345,24 @@ export function AdaptiveDtrForm({
     [currentQuestionnaire, questionnaire.url, siblings],
   );
 
-  // Resolve answerValueSet against the payer's contained ValueSets for
+  // Resolve answerValueSet against the package's and the payer's contained
+  // ValueSets, expanding through the payer those that lack an expansion, for
   // rendering only; currentQuestionnaire stays as the payer authored it.
+  const expansions = useValueSetExpansions(
+    payerFhirUrl,
+    currentQuestionnaire,
+    packageValueSets,
+    siblings,
+  );
   const renderQuestionnaire = useMemo(
-    () => resolveForRender(currentQuestionnaire, siblings),
-    [currentQuestionnaire, siblings],
+    () =>
+      resolveForRender(
+        currentQuestionnaire,
+        siblings,
+        packageValueSets,
+        expansions.valueSets,
+      ),
+    [currentQuestionnaire, siblings, packageValueSets, expansions.valueSets],
   );
 
   const handleSaveDraft = useCallback(() => {
@@ -321,7 +375,8 @@ export function AdaptiveDtrForm({
     if (qr) onSave(prepareForSave(qr), "completed");
   }, [onSave, prepareForSave]);
 
-  const isAdvancing = nextQuestion.isPending || isPopulating;
+  const isAdvancing =
+    nextQuestion.isPending || isPopulating || expansions.isLoading;
 
   // Adaptive forms don't use onSave from LhcFormRenderer since we control the footer
   const noop = useCallback(() => {}, []);
@@ -337,21 +392,32 @@ export function AdaptiveDtrForm({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 flex-1">
-        <LhcFormRenderer
-          ref={formRef}
-          key={round}
-          questionnaire={renderQuestionnaire}
-          prepopulated={renderQr}
-          originIndex={roundOriginIndex ?? originIndex}
-          onSave={noop}
-          hideFooter
-          readOnly={readOnly}
-          // Only a resumed saved draft keeps LHC-Forms' saved-data handling,
-          // which preserves user overrides of calculated values. Payer and
-          // populate responses are recalculated.
-          recalculateOnLoad={round > 0 || !resumed}
-          onCalculationIssue={onCalculationIssue}
-        />
+        {expansions.isLoading ? (
+          <div className="flex h-full items-center justify-center py-12">
+            <div className="text-center space-y-3">
+              <Loader2 className="mx-auto h-8 w-8 animate-spin text-muted-foreground" />
+              <p className="text-sm text-muted-foreground">
+                Loading answer lists...
+              </p>
+            </div>
+          </div>
+        ) : (
+          <LhcFormRenderer
+            ref={formRef}
+            key={round}
+            questionnaire={renderQuestionnaire}
+            prepopulated={renderQr}
+            originIndex={roundOriginIndex ?? originIndex}
+            onSave={noop}
+            hideFooter
+            readOnly={readOnly}
+            // Only a resumed saved draft keeps LHC-Forms' saved-data handling,
+            // which preserves user overrides of calculated values. Payer and
+            // populate responses are recalculated.
+            recalculateOnLoad={round > 0 || !resumed}
+            onCalculationIssue={onCalculationIssue}
+          />
+        )}
       </div>
 
       <div className="shrink-0 border-t pt-4 space-y-3">
@@ -376,6 +442,12 @@ export function AdaptiveDtrForm({
             </div>
 
             {error && <p className="text-sm text-destructive">{error}</p>}
+            {expansions.failed.length > 0 && (
+              <p className="text-sm text-destructive">
+                The payer could not expand answer lists for{" "}
+                {expansions.failed.join(", ")}.
+              </p>
+            )}
             {calculationIssue && logStatus === "sent" && (
               <p className="text-sm text-muted-foreground">
                 The error was reported to the payer.

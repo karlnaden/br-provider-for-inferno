@@ -44,6 +44,7 @@ import {
   useQuestionnairePackages,
   useSaveQuestionnaireResponse,
 } from "@/hooks/use-questionnaire";
+import { useValueSetExpansions } from "@/hooks/use-valueset-expansions";
 import { parseCoverageInfoFromResource } from "@/lib/coverage-extensions";
 import { propagateCoverageInfo } from "@/lib/coverage-propagation";
 import { broadcastDtrCompletion } from "@/lib/dtr-completion";
@@ -94,6 +95,8 @@ interface DtrWorkspaceProps {
   context: DtrTaskContext;
   onClose?: () => void;
 }
+
+const NO_RESOURCES: FhirResource[] = [];
 
 function isAdaptiveQuestionnaire(q: Questionnaire): boolean {
   return q.extension?.some((e) => e.url === ADAPTIVE_EXT_URL) ?? false;
@@ -511,18 +514,40 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
     providerFhirUrl,
   });
 
-  // The Questionnaire the form renders, which populate answers are aligned
-  // to: the adaptive seed with its ValueSets inlined, else the package's.
-  const formQuestionnaire = useMemo(() => {
-    if (!adaptiveSeed) return activePackage?.questionnaire ?? null;
-    const shared = (activeBundle?.entry ?? [])
-      .map((e) => e.resource)
-      .filter((r): r is ValueSet => r?.resourceType === "ValueSet");
-    return inlineValueSets(adaptiveSeed.questionnaire, shared, [
-      ...(adaptiveSeed.questionnaire.contained ?? []),
-      ...adaptiveSeed.resources,
-    ]);
-  }, [adaptiveSeed, activeBundle, activePackage?.questionnaire]);
+  const packageValueSets = useMemo(
+    () =>
+      (activeBundle?.entry ?? [])
+        .map((e) => e.resource)
+        .filter((r): r is ValueSet => r?.resourceType === "ValueSet"),
+    [activeBundle],
+  );
+
+  // The Questionnaire the form opens with: the adaptive seed, else the
+  // package's. Payers may leave large ValueSets unexpanded in the package,
+  // so answerValueSets nothing here expands are expanded by the payer.
+  const baseQuestionnaire =
+    adaptiveSeed?.questionnaire ?? activePackage?.questionnaire ?? null;
+  const seedResources = adaptiveSeed?.resources ?? NO_RESOURCES;
+  const expansions = useValueSetExpansions(
+    payerFhirUrl,
+    baseQuestionnaire,
+    packageValueSets,
+    seedResources,
+  );
+
+  // That Questionnaire with its answer options inlined. Populated answers
+  // are aligned to it, and the non-adaptive form renders it.
+  const formQuestionnaire = useMemo(
+    () =>
+      baseQuestionnaire
+        ? inlineValueSets(baseQuestionnaire, packageValueSets, [
+            ...(baseQuestionnaire.contained ?? []),
+            ...seedResources,
+            ...expansions.valueSets,
+          ])
+        : null,
+    [baseQuestionnaire, packageValueSets, seedResources, expansions.valueSets],
+  );
 
   // Merge populate result over the existing in-progress QR (resume) or the
   // payer-shipped draft per DTR resumption rules. The base is the existing
@@ -993,39 +1018,63 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
           </div>
         )}
 
-      {activePackage?.questionnaire && (
-        <div className="min-h-0 flex-1">
-          {isAdaptiveQuestionnaire(activePackage.questionnaire) ? (
-            <AdaptiveDtrForm
-              questionnaire={activePackage.questionnaire}
-              prepopulated={initialQr ?? undefined}
-              resumed={Boolean(activeExistingQr)}
-              originIndex={originIndex}
-              onSave={handleSave}
-              isSaving={saveResponse.isPending}
-              payerFhirUrl={payerFhirUrl}
-              populate={populateAdaptive}
-              readOnly={!isEditing}
-              allowInProgressSave={
-                !isTerminalQrStatus(activeExistingQr?.status)
-              }
-            />
-          ) : (
-            <LhcFormRenderer
-              questionnaire={activePackage.questionnaire}
-              prepopulated={initialQr ?? undefined}
-              originIndex={originIndex}
-              onSave={handleSave}
-              isSaving={saveResponse.isPending}
-              readOnly={!isEditing}
-              allowInProgressSave={
-                !isTerminalQrStatus(activeExistingQr?.status)
-              }
-              onCalculationIssue={onCalculationIssue}
-            />
-          )}
+      {activePackage?.questionnaire && expansions.failed.length > 0 && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>
+            The payer could not expand answer lists for{" "}
+            {expansions.failed.join(", ")}. Those questions have no options.
+          </p>
         </div>
       )}
+
+      {activePackage?.questionnaire && expansions.isLoading && (
+        <div className="flex min-h-[30vh] items-center justify-center">
+          <div className="space-y-3 text-center">
+            <Loader2 className="mx-auto h-8 w-8 animate-spin text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">
+              Loading answer lists...
+            </p>
+          </div>
+        </div>
+      )}
+
+      {activePackage?.questionnaire &&
+        formQuestionnaire &&
+        !expansions.isLoading && (
+          <div className="min-h-0 flex-1">
+            {isAdaptiveQuestionnaire(activePackage.questionnaire) ? (
+              <AdaptiveDtrForm
+                questionnaire={activePackage.questionnaire}
+                prepopulated={initialQr ?? undefined}
+                resumed={Boolean(activeExistingQr)}
+                originIndex={originIndex}
+                onSave={handleSave}
+                isSaving={saveResponse.isPending}
+                payerFhirUrl={payerFhirUrl}
+                packageValueSets={packageValueSets}
+                populate={populateAdaptive}
+                readOnly={!isEditing}
+                allowInProgressSave={
+                  !isTerminalQrStatus(activeExistingQr?.status)
+                }
+              />
+            ) : (
+              <LhcFormRenderer
+                questionnaire={formQuestionnaire}
+                prepopulated={initialQr ?? undefined}
+                originIndex={originIndex}
+                onSave={handleSave}
+                isSaving={saveResponse.isPending}
+                readOnly={!isEditing}
+                allowInProgressSave={
+                  !isTerminalQrStatus(activeExistingQr?.status)
+                }
+                onCalculationIssue={onCalculationIssue}
+              />
+            )}
+          </div>
+        )}
     </div>
   );
 }

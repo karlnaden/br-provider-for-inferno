@@ -1,7 +1,22 @@
-import { render } from "@testing-library/react";
-import type { Questionnaire, QuestionnaireResponse } from "fhir/r4";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as rtlRender, waitFor } from "@testing-library/react";
+import type { Questionnaire, QuestionnaireResponse, ValueSet } from "fhir/r4";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { loggedFetch } from "@/lib/logged-fetch";
 import { AdaptiveDtrForm } from "./adaptive-dtr-form";
+
+vi.mock("@/lib/logged-fetch", () => ({ loggedFetch: vi.fn() }));
+vi.mock("@/lib/api", () => ({ fhirProxyUrl: (url: string) => url }));
+
+function render(ui: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return rtlRender(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+  );
+}
 
 const rendererProps = vi.fn();
 
@@ -106,5 +121,58 @@ describe("AdaptiveDtrForm", () => {
     const props = lastRendererProps();
     expect(props.questionnaire.item?.map((i) => i.linkId)).toEqual(["age"]);
     expect(props.recalculateOnLoad).toBe(false);
+  });
+
+  it("renders options the payer expands for a package ValueSet sent unexpanded", async () => {
+    const toppingsUrl = "http://payer.example/ValueSet/toppings";
+    const toppings: ValueSet = {
+      resourceType: "ValueSet",
+      url: toppingsUrl,
+      status: "active",
+      compose: { include: [{ system: "http://payer.example/toppings" }] },
+    };
+    vi.mocked(loggedFetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ...toppings,
+          expansion: {
+            timestamp: "2026-12-21T00:00:00Z",
+            contains: [
+              { system: "http://payer.example/toppings", code: "olives" },
+            ],
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    const draft = structuredClone(payerDraft);
+    const seed = draft.contained?.[0] as Questionnaire;
+    seed.item?.push({
+      linkId: "toppings",
+      type: "choice",
+      answerValueSet: toppingsUrl,
+    });
+
+    render(
+      <AdaptiveDtrForm
+        questionnaire={searchQuestionnaire}
+        prepopulated={draft}
+        packageValueSets={[toppings]}
+        onSave={vi.fn()}
+        payerFhirUrl="http://payer.example/fhir"
+      />,
+    );
+
+    await waitFor(() => expect(rendererProps).toHaveBeenCalled());
+    const item = lastRendererProps().questionnaire.item?.find(
+      (i) => i.linkId === "toppings",
+    );
+    expect(item?.answerOption?.map((o) => o.valueCoding?.code)).toEqual([
+      "olives",
+    ]);
+    const [url] = vi.mocked(loggedFetch).mock.calls[0];
+    expect(String(url)).toContain(
+      "http://payer.example/fhir/ValueSet/$expand?url=",
+    );
   });
 });
