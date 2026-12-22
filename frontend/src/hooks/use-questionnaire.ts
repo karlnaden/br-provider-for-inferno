@@ -28,6 +28,11 @@ import {
   retrievalInstant,
 } from "@/lib/package-retrieval";
 import { ensureCoverageRelationship } from "@/lib/pas-bundle-builder";
+import {
+  type CandidateMap,
+  NO_CANDIDATES,
+  parseCandidates,
+} from "@/lib/questionnaire-candidates";
 import { useFhirServer } from "./use-fhir-server";
 
 interface QuestionnairePackageParams {
@@ -480,6 +485,8 @@ export function useSaveQuestionnaireResponse(providerFhirUrl?: string) {
 export interface PopulateResult {
   response: QuestionnaireResponse | null;
   issues: OperationOutcome | null;
+  /** SDC candidateExpression values the engine found, per item linkId. */
+  candidates: CandidateMap;
 }
 
 export interface ProviderPopulateParams {
@@ -622,39 +629,66 @@ export async function postProviderPopulate(
         data,
       );
     }
-    return { response: null, issues: failureOutcome };
+    return {
+      response: null,
+      issues: failureOutcome,
+      candidates: NO_CANDIDATES,
+    };
   }
 
   if (data?.resourceType === "Parameters") {
-    const responseParam = (data.parameter ?? []).find(
-      (p: { name?: string }) => p.name === "response",
+    const parameters = (data.parameter ?? []) as ParametersParameter[];
+    const response =
+      (parameters.find((p) => p.name === "response")?.resource as
+        | QuestionnaireResponse
+        | undefined) ?? null;
+    // The provider endpoint keeps populate issues contained in the QR and
+    // returns candidate-expression issues as `issues`; show both.
+    const issues = combineOutcomes(
+      parameters.find((p) => p.name === "issues")?.resource as
+        | OperationOutcome
+        | undefined,
+      containedOutcome(response),
     );
-    const issuesParam = (data.parameter ?? []).find(
-      (p: { name?: string }) => p.name === "issues",
-    );
-    const issues =
-      (issuesParam?.resource as OperationOutcome | undefined) ?? null;
     if (issues?.issue?.length) {
       console.warn("[$populate] issues:", issues);
     }
-    return {
-      response: (responseParam?.resource as QuestionnaireResponse) ?? null,
-      issues,
-    };
+    return { response, issues, candidates: parseCandidates(parameters) };
   }
   // Tolerate non-conformant servers that return a bare QR. Populate
   // problems then ride along as a contained OperationOutcome.
   if (data?.resourceType === "QuestionnaireResponse") {
     const qr = data as QuestionnaireResponse;
-    const containedIssues = (qr.contained ?? []).find(
-      (resource) => resource.resourceType === "OperationOutcome",
-    ) as OperationOutcome | undefined;
+    const containedIssues = containedOutcome(qr);
     if (containedIssues?.issue?.length) {
       console.warn("[$populate] issues:", containedIssues);
     }
-    return { response: qr, issues: containedIssues ?? null };
+    return {
+      response: qr,
+      issues: containedIssues ?? null,
+      candidates: NO_CANDIDATES,
+    };
   }
-  return { response: null, issues: null };
+  return { response: null, issues: null, candidates: NO_CANDIDATES };
+}
+
+function containedOutcome(
+  qr: QuestionnaireResponse | null,
+): OperationOutcome | undefined {
+  return qr?.contained?.find(
+    (resource) => resource.resourceType === "OperationOutcome",
+  ) as OperationOutcome | undefined;
+}
+
+function combineOutcomes(
+  ...outcomes: (OperationOutcome | undefined)[]
+): OperationOutcome | null {
+  const present = outcomes.filter((o): o is OperationOutcome => !!o);
+  if (present.length <= 1) return present[0] ?? null;
+  return {
+    resourceType: "OperationOutcome",
+    issue: present.flatMap((o) => o.issue ?? []),
+  };
 }
 
 const DTR_NEXT_QUESTION_INPUT_PROFILE =

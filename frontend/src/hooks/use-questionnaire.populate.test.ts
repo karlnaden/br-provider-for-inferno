@@ -61,3 +61,76 @@ describe("postProviderPopulate", () => {
     );
   });
 });
+
+describe("postProviderPopulate response", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function respondWith(body: unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: () => Promise.resolve(body),
+        clone() {
+          return this;
+        },
+      }),
+    );
+  }
+
+  it("reads candidates and both issue sources from a Parameters response", async () => {
+    respondWith({
+      resourceType: "Parameters",
+      parameter: [
+        {
+          name: "response",
+          resource: {
+            resourceType: "QuestionnaireResponse",
+            status: "in-progress",
+            contained: [
+              {
+                resourceType: "OperationOutcome",
+                issue: [{ severity: "error", code: "exception" }],
+              },
+            ],
+          },
+        },
+        {
+          name: "candidates",
+          part: [
+            { name: "linkId", valueString: "q1" },
+            { name: "value", valueString: "alpha" },
+            { name: "value", valueString: "beta" },
+          ],
+        },
+        {
+          name: "issues",
+          resource: {
+            resourceType: "OperationOutcome",
+            issue: [{ severity: "warning", code: "exception" }],
+          },
+        },
+      ],
+    });
+    const result = await postProviderPopulate(params);
+    expect(result.response?.resourceType).toBe("QuestionnaireResponse");
+    expect(result.candidates.get("q1")).toEqual([
+      { valueString: "alpha" },
+      { valueString: "beta" },
+    ]);
+    expect(result.issues?.issue?.map((i) => i.severity)).toEqual([
+      "warning",
+      "error",
+    ]);
+  });
+
+  it("has no candidates for a bare QuestionnaireResponse", async () => {
+    respondWith({ resourceType: "QuestionnaireResponse", status: "completed" });
+    const result = await postProviderPopulate(params);
+    expect(result.candidates.size).toBe(0);
+  });
+});

@@ -24,6 +24,10 @@ import {
   type CalculationStateDetail,
 } from "@/lib/lhc-calculation-guard";
 import { loadLhcForms } from "@/lib/lhc-forms-loader";
+import {
+  openCandidateLinkIds,
+  openLformsItems,
+} from "@/lib/questionnaire-candidates";
 
 export interface LhcFormRendererHandle {
   extractQr: (
@@ -149,6 +153,9 @@ export function LhcFormRenderer({
           questionnaire,
           "R4",
         );
+        // Candidate answers are suggestions: string items that list them
+        // still take other text.
+        openLformsItems(formDef, openCandidateLinkIds(questionnaire));
 
         if (prepopulated) {
           formDef = LForms.Util.mergeFHIRDataIntoLForms(

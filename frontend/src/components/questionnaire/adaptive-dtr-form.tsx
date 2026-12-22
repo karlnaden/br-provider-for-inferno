@@ -30,6 +30,11 @@ import {
 } from "@/lib/information-origin";
 import { isTerminalQrStatus } from "@/lib/qr-status";
 import {
+  applyCandidates,
+  type CandidateMap,
+  NO_CANDIDATES,
+} from "@/lib/questionnaire-candidates";
+import {
   LhcFormRenderer,
   type LhcFormRendererHandle,
 } from "./lhc-form-renderer";
@@ -112,7 +117,19 @@ interface AdaptiveDtrFormProps {
     questionnaire: Questionnaire,
     resources: FhirResource[],
     questionnaireResponse: QuestionnaireResponse,
-  ) => Promise<QuestionnaireResponse | null>;
+  ) => Promise<AdaptivePopulateResult | null>;
+  /**
+   * candidateExpression values from the launch-time populate. Each later
+   * round's populate evaluates the whole revision, so its candidates replace
+   * these.
+   */
+  candidates?: CandidateMap;
+}
+
+/** A populated revision and its candidateExpression values. */
+export interface AdaptivePopulateResult {
+  response: QuestionnaireResponse;
+  candidates: CandidateMap;
 }
 
 const NO_VALUE_SETS: ValueSet[] = [];
@@ -155,6 +172,7 @@ export function AdaptiveDtrForm({
   readOnly = false,
   allowInProgressSave = true,
   populate,
+  candidates,
 }: AdaptiveDtrFormProps) {
   const formRef = useRef<LhcFormRendererHandle>(null);
   const nextQuestion = useNextQuestion(payerFhirUrl);
@@ -194,6 +212,9 @@ export function AdaptiveDtrForm({
     AnswerSnapshot[]
   > | null>(null);
   const [isPopulating, setIsPopulating] = useState(false);
+  const [roundCandidates, setRoundCandidates] = useState<CandidateMap | null>(
+    null,
+  );
   // Incrementing key forces LhcFormRenderer to fully re-mount with new items
   const [round, setRound] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -269,6 +290,7 @@ export function AdaptiveDtrForm({
             nextQr,
           );
           if (populated) {
+            setRoundCandidates(populated.candidates);
             const forRender = resolveForRender(
               nextQ,
               nextSiblings,
@@ -278,7 +300,7 @@ export function AdaptiveDtrForm({
             nextQr = fillUnansweredFromPopulate(
               nextQr,
               coerceDateAnswers(
-                alignChoiceAnswers(populated, forRender),
+                alignChoiceAnswers(populated.response, forRender),
                 forRender,
               ),
             );
@@ -354,15 +376,27 @@ export function AdaptiveDtrForm({
     packageValueSets,
     siblings,
   );
+  // Candidates only shape what is shown: the contained Questionnaire sent
+  // to $next-question and saved stays currentQuestionnaire.
+  const activeCandidates = roundCandidates ?? candidates ?? NO_CANDIDATES;
   const renderQuestionnaire = useMemo(
     () =>
-      resolveForRender(
-        currentQuestionnaire,
-        siblings,
-        packageValueSets,
-        expansions.valueSets,
+      applyCandidates(
+        resolveForRender(
+          currentQuestionnaire,
+          siblings,
+          packageValueSets,
+          expansions.valueSets,
+        ),
+        activeCandidates,
       ),
-    [currentQuestionnaire, siblings, packageValueSets, expansions.valueSets],
+    [
+      currentQuestionnaire,
+      siblings,
+      packageValueSets,
+      expansions.valueSets,
+      activeCandidates,
+    ],
   );
 
   const handleSaveDraft = useCallback(() => {

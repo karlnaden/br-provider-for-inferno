@@ -1,5 +1,6 @@
 import { installCalculationGuard } from "./lhc-calculation-guard";
 import { installInitialExpressionGuard } from "./lhc-initial-expression-guard";
+import { installOpenStringExport } from "./lhc-open-string-export";
 
 /**
  * Lazy loader for LHC-Forms scripts and CSS.
@@ -26,6 +27,7 @@ export function loadLhcForms(): Promise<void> {
     await loadScript("/lforms/lformsFHIR.min.js");
     installCalculationGuard(window.LForms);
     installInitialExpressionGuard(window.LForms);
+    installOpenStringExport(window.LForms);
     await waitForFormElement();
   })().catch((err) => {
     // Drop the cached promise so a transient failure does not permanently

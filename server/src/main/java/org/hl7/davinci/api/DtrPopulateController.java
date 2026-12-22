@@ -75,6 +75,10 @@ import jakarta.servlet.http.HttpSession;
  *   - questionnaire-response : optional Resource, the QuestionnaireResponse
  *                     being filled in, bound as %resource so expressions see
  *                     the answers given so far (adaptive forms)
+ *
+ * The response is the populated QuestionnaireResponse, or, when any item's
+ * SDC candidateExpression yields values (see {@link DtrCandidateEvaluator}),
+ * a Parameters carrying it as {@code response} alongside the candidates.
  */
 @RestController
 @RequestMapping("/api/dtr")
@@ -164,9 +168,11 @@ public class DtrPopulateController {
                     subject, result.getItem().size(), answered, result.getContained().size());
             }
 
+            DtrCandidateEvaluator.Result candidates = new DtrCandidateEvaluator().evaluate(populateRequest, questionnaire);
+
             return ResponseEntity.ok()
                 .header("Content-Type", "application/fhir+json")
-                .body(fhirContext.newJsonParser().encodeResourceToString(result));
+                .body(fhirContext.newJsonParser().encodeResourceToString(toResponse(result, candidates)));
         } catch (Exception e) {
             logger.error("Populate failed", e);
             return errorOutcome(IssueType.EXCEPTION, e.getMessage());
@@ -235,6 +241,32 @@ public class DtrPopulateController {
                 .ifPresent(order -> parameters.put(name, order));
         }
         return parameters;
+    }
+
+    /**
+     * The populated QR alone when no item has candidates, keeping the
+     * original response shape. Otherwise an SDC $populate-style Parameters:
+     * {@code response} (the QR), one {@code candidates} parameter per item
+     * (see {@link DtrCandidateEvaluator.Result#addTo}), and an {@code issues}
+     * OperationOutcome when a candidate expression failed. The QR keeps its
+     * own contained OperationOutcome for populate issues.
+     */
+    static Resource toResponse(QuestionnaireResponse result, DtrCandidateEvaluator.Result candidates) {
+        if (candidates.isEmpty()) {
+            return result;
+        }
+        Parameters out = new Parameters();
+        out.addParameter().setName("response").setResource(result);
+        candidates.addTo(out);
+        if (!candidates.errors().isEmpty()) {
+            OperationOutcome issues = new OperationOutcome();
+            candidates.errors().forEach(error -> issues.addIssue()
+                .setSeverity(IssueSeverity.WARNING)
+                .setCode(IssueType.EXCEPTION)
+                .setDiagnostics(error));
+            out.addParameter().setName("issues").setResource(issues);
+        }
+        return out;
     }
 
     private Resource readReference(ParametersParameterComponent content, IRepository dataRepo) {

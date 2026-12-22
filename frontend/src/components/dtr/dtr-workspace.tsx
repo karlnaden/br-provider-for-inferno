@@ -19,7 +19,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { AdaptiveDtrForm } from "@/components/questionnaire/adaptive-dtr-form";
+import {
+  AdaptiveDtrForm,
+  type AdaptivePopulateResult,
+} from "@/components/questionnaire/adaptive-dtr-form";
 import { LhcFormRenderer } from "@/components/questionnaire/lhc-form-renderer";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -75,6 +78,7 @@ import {
 } from "@/lib/package-retrieval";
 import { qrCanonical, stripCanonicalVersion } from "@/lib/qr-canonical";
 import { isTerminalQrStatus, type TerminalQrStatus } from "@/lib/qr-status";
+import { applyCandidates, NO_CANDIDATES } from "@/lib/questionnaire-candidates";
 import { cn } from "@/lib/utils";
 
 export interface DtrTaskContext {
@@ -390,7 +394,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
       questionnaire: Questionnaire,
       resources: FhirResource[],
       questionnaireResponse: QuestionnaireResponse,
-    ): Promise<QuestionnaireResponse | null> => {
+    ): Promise<AdaptivePopulateResult | null> => {
       if (!patientRef || !activeBundle) return null;
       const result = await postProviderPopulate({
         questionnaire,
@@ -405,7 +409,9 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
         ),
         providerFhirUrl,
       });
-      return result.response;
+      return result.response
+        ? { response: result.response, candidates: result.candidates }
+        : null;
     },
     [activeBundle, patientRef, orderRef, encounterRef, providerFhirUrl],
   );
@@ -547,6 +553,20 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
           ])
         : null,
     [baseQuestionnaire, packageValueSets, seedResources, expansions.valueSets],
+  );
+
+  // What the non-adaptive form renders: candidateExpression values join the
+  // answer options. Answers align to formQuestionnaire, which has every
+  // option a populated answer can match.
+  const renderQuestionnaire = useMemo(
+    () =>
+      formQuestionnaire
+        ? applyCandidates(
+            formQuestionnaire,
+            populateResult?.candidates ?? NO_CANDIDATES,
+          )
+        : null,
+    [formQuestionnaire, populateResult?.candidates],
   );
 
   // Merge populate result over the existing in-progress QR (resume) or the
@@ -1054,6 +1074,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
                 payerFhirUrl={payerFhirUrl}
                 packageValueSets={packageValueSets}
                 populate={populateAdaptive}
+                candidates={populateResult?.candidates}
                 readOnly={!isEditing}
                 allowInProgressSave={
                   !isTerminalQrStatus(activeExistingQr?.status)
@@ -1061,7 +1082,7 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
               />
             ) : (
               <LhcFormRenderer
-                questionnaire={formQuestionnaire}
+                questionnaire={renderQuestionnaire ?? formQuestionnaire}
                 prepopulated={initialQr ?? undefined}
                 originIndex={originIndex}
                 onSave={handleSave}
