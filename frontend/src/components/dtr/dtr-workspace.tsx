@@ -1091,6 +1091,11 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
                 allowInProgressSave={
                   !isTerminalQrStatus(activeExistingQr?.status)
                 }
+                // Only a resumed saved draft keeps LHC-Forms' saved-data
+                // handling, which preserves user overrides of calculated
+                // values. Populate results and the payer's draft are
+                // recalculated, as in AdaptiveDtrForm.
+                recalculateOnLoad={!activeExistingQr}
                 onCalculationIssue={onCalculationIssue}
               />
             )}
