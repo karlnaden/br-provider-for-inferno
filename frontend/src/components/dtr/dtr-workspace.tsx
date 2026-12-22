@@ -378,16 +378,20 @@ export function DtrWorkspace({ context, onClose }: DtrWorkspaceProps) {
 
   // Adaptive rounds populate each Questionnaire revision $next-question
   // returns, with the same subject and package as the launch-time populate.
+  // The round's QuestionnaireResponse is bound as %resource so expressions
+  // can use the answers given so far, including the payer's.
   // Launch contexts are rebuilt from the revision, which may declare more.
   const activeBundle = activePackage?.bundle;
   const populateAdaptive = useCallback(
     async (
       questionnaire: Questionnaire,
       resources: FhirResource[],
+      questionnaireResponse: QuestionnaireResponse,
     ): Promise<QuestionnaireResponse | null> => {
       if (!patientRef || !activeBundle) return null;
       const result = await postProviderPopulate({
         questionnaire,
+        questionnaireResponse,
         packageBundle: withPackageResources(activeBundle, resources),
         subject: patientRef,
         contexts: buildLaunchContexts(

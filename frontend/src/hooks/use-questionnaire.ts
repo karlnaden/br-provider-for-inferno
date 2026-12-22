@@ -489,6 +489,12 @@ export interface ProviderPopulateParams {
   subject?: string;
   contexts?: Record<string, string[]>;
   providerFhirUrl?: string;
+  /**
+   * The QuestionnaireResponse being filled in. The engine binds it as
+   * %resource so expressions see the answers given so far; without it,
+   * %resource is an empty response built from the Questionnaire.
+   */
+  questionnaireResponse?: QuestionnaireResponse;
 }
 
 /**
@@ -504,6 +510,8 @@ export interface ProviderPopulateParams {
  *   context       = one Parameters.parameter per launchContext (name + content)
  *   packagebundle = embedded Bundle (the inner packagebundle from
  *                   $questionnaire-package — Q, Libraries, ValueSets, draft QR)
+ *   questionnaire-response = optional embedded QuestionnaireResponse bound
+ *                   as %resource (adaptive rounds send the current answers)
  *
  * Returns both the populated QR and any issues OperationOutcome.
  */
@@ -572,6 +580,14 @@ export async function postProviderPopulate(
       { name: "subject", valueReference: { reference: params.subject } },
       { name: "questionnaire", resource: params.questionnaire },
       { name: "packagebundle", resource: params.packageBundle },
+      ...(params.questionnaireResponse
+        ? [
+            {
+              name: "questionnaire-response",
+              resource: params.questionnaireResponse,
+            },
+          ]
+        : []),
       ...contextEntries,
     ],
   };

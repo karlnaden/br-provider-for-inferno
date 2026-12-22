@@ -72,6 +72,9 @@ import jakarta.servlet.http.HttpSession;
  *   - questionnaire   : Resource (the Questionnaire to populate)
  *   - context         : repeated launchContext bindings (name + content parts)
  *   - packagebundle   : Resource (Bundle from the payer's $questionnaire-package)
+ *   - questionnaire-response : optional Resource, the QuestionnaireResponse
+ *                     being filled in, bound as %resource so expressions see
+ *                     the answers given so far (adaptive forms)
  */
 @RestController
 @RequestMapping("/api/dtr")
@@ -125,6 +128,9 @@ public class DtrPopulateController {
                 "Missing required 'subject' parameter (Reference to Patient)");
         }
 
+        QuestionnaireResponse questionnaireResponse =
+            extractResource(input, "questionnaire-response", QuestionnaireResponse.class);
+
         List<ParametersParameterComponent> contexts = input.getParameter().stream()
             .filter(p -> "context".equals(p.getName()))
             .toList();
@@ -145,7 +151,7 @@ public class DtrPopulateController {
             Map<String, Resource> orderParameters = resolveOrderParameters(contexts, dataRepo);
             IRepository proxied = Repositories.proxy(dataRepo, true, null, inMemoryRepo, inMemoryRepo);
             DtrPopulateRequest populateRequest = new DtrPopulateRequest(questionnaire, subject, contexts,
-                new LibraryEngine(proxied, evaluationSettings), orderParameters);
+                new LibraryEngine(proxied, evaluationSettings), orderParameters, questionnaireResponse);
             CrSettings crSettings = new CrSettings().withEvaluationSettings(evaluationSettings);
             QuestionnaireResponse result = (QuestionnaireResponse) new QuestionnaireProcessor(dataRepo, crSettings)
                 .populate(populateRequest);

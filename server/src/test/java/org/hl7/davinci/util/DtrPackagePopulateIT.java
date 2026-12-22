@@ -97,7 +97,7 @@ class DtrPackagePopulateIT {
         InMemoryFhirRepository data = patientRepository();
         IRepository proxied = Repositories.proxy(data, true, null, content, content);
         DtrPopulateRequest request = new DtrPopulateRequest(questionnaire, "Patient/pat015", new ArrayList<>(),
-            new LibraryEngine(proxied, evaluationSettings), Map.of("device_request", deviceRequest()));
+            new LibraryEngine(proxied, evaluationSettings), Map.of("device_request", deviceRequest()), null);
         return (QuestionnaireResponse) new QuestionnaireProcessor(data, settings).populate(request);
     }
 

@@ -89,13 +89,16 @@ interface AdaptiveDtrFormProps {
   allowInProgressSave?: boolean;
   /**
    * Populates a Questionnaire revision returned by $next-question, given the
-   * revision and the payer's contained support resources (Libraries,
-   * ValueSets). Resolves to the populated QR, or null when populate is not
-   * available. Without it, new items carry only what the payer answered.
+   * revision, the payer's contained support resources (Libraries,
+   * ValueSets), and the QuestionnaireResponse with the answers so far, which
+   * expressions see as %resource. Resolves to the populated QR, or null when
+   * populate is not available. Without it, new items carry only what the
+   * payer answered.
    */
   populate?: (
     questionnaire: Questionnaire,
     resources: FhirResource[],
+    questionnaireResponse: QuestionnaireResponse,
   ) => Promise<QuestionnaireResponse | null>;
 }
 
@@ -226,10 +229,11 @@ export function AdaptiveDtrForm({
       if (populate) {
         setIsPopulating(true);
         try {
-          const populated = await populate(nextQ, [
-            ...(nextQ.contained ?? []),
-            ...nextSiblings,
-          ]);
+          const populated = await populate(
+            nextQ,
+            [...(nextQ.contained ?? []), ...nextSiblings],
+            nextQr,
+          );
           if (populated) {
             const forRender = resolveForRender(nextQ, nextSiblings);
             nextQr = fillUnansweredFromPopulate(
